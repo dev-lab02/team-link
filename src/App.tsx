@@ -1968,10 +1968,10 @@ function App() {
                               disabled={disabled}
                               onClick={() => toggleLineup(player.id, side)}
                               aria-pressed={checked}
-                              className={`min-w-0 rounded-lg border px-1 py-3 text-center transition-colors ${checked ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-800'} ${disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}
+                              style={{ containerType: 'inline-size' }} className={`min-w-0 rounded-lg border px-1 py-1 text-center transition-colors ${checked ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-800'} ${disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}
                             >
-                              <span className="block font-bold">#{player.number}</span>
-                              <span className="block truncate text-xs">{checked ? '選択中' : player.name}</span>
+                              <span className="block font-normal leading-none" style={{ fontSize: `min(3rem, ${player.number.length > 1 ? 48 : 65}cqw)` }}>#{player.number}</span>
+                        <span className="mt-1 block truncate font-normal leading-tight" style={{ fontSize: `min(1.75rem, ${90 / Math.max(2, Array.from(player.name).length)}cqw)` }} title={player.name}>{player.name}</span>
                             </button>
                           )
                         })}
@@ -2001,6 +2001,18 @@ function App() {
           const side = team.id === selectedGame.homeTeamId ? 'home' : 'away'
           const lineups = (selectedGame as Game & { quarterLineups?: Record<number, { home: string[]; away: string[] }> }).quarterLineups ?? {}
           const original = lineups[selectedGame.currentQuarter]?.[side] ?? (side === 'home' ? selectedGame.homeLineup ?? [] : selectedGame.awayLineup ?? [])
+          const highlightAppearances = !favoriteTeamIdSet.has(team.id)
+          const appearedPlayerIds = new Set<string>(side === 'home' ? selectedGame.homeLineup ?? [] : selectedGame.awayLineup ?? [])
+          for (const [quarter, lineup] of Object.entries(lineups)) {
+            if (Number(quarter) <= selectedGame.currentQuarter) {
+              for (const id of lineup[side]) appearedPlayerIds.add(id)
+            }
+          }
+          for (const event of selectedGame.events) {
+            if (event.cancelled || event.teamId !== team.id || event.quarter > selectedGame.currentQuarter || event.type === 'timeout') continue
+            if (event.playerId) appearedPlayerIds.add(event.playerId)
+            if (event.type === 'substitution' && event.relatedPlayerId) appearedPlayerIds.add(event.relatedPlayerId)
+          }
           const changes = substitutionLineup.filter(id => !original.includes(id)).length
           return (
             <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-1 sm:p-2" role="dialog" aria-modal="true" aria-label="出場選手の交代">
@@ -2009,6 +2021,7 @@ function App() {
                   <div>
                     <h3 className="text-lg font-black">交代：{team.name}</h3>
                     <p className="text-xs text-slate-500">出場する5人を選択してください。青色が選択中です。</p>
+                    {highlightAppearances && <p className="text-xs font-bold text-green-700">緑の縁取り：この試合で出場経験あり</p>}
                   </div>
                   <span className={`shrink-0 rounded-full px-3 py-1 text-sm font-bold ${substitutionLineup.length === 5 ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700'}`}>{substitutionLineup.length}/5人</span>
                 </div>
@@ -2020,11 +2033,12 @@ function App() {
                     {eligiblePlayers(team).length < 5 && <p className="col-span-full text-sm text-red-700">チーム管理でロスターを5人以上登録してください。</p>}
                     {sortPlayersForSelection(eligiblePlayers(team)).map(player => {
                       const checked = substitutionLineup.includes(player.id)
+                      const appeared = highlightAppearances && appearedPlayerIds.has(player.id)
                       const disabled = !checked && substitutionLineup.length >= 5
-                      return <button key={player.id} type="button" disabled={disabled || saving} onClick={() => toggleSubstitutionPlayer(player.id)} aria-pressed={checked}
-                        className={`min-w-0 rounded-lg border px-1 py-2 text-center transition-colors ${checked ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-800'} ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}>
-                        <span className="block text-sm font-black sm:text-base">#{player.number}</span>
-                        <span className="block truncate text-[10px] sm:text-xs">{checked ? '選択中' : player.name}</span>
+                      return <button key={player.id} type="button" disabled={disabled || saving} onClick={() => toggleSubstitutionPlayer(player.id)} aria-pressed={checked} title={appeared ? 'この試合で出場経験あり' : undefined}
+                        style={{ containerType: 'inline-size' }} className={`min-w-0 rounded-lg border px-1 py-1 text-center transition-colors ${checked ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-800'} ${appeared ? 'ring-2 ring-inset ring-green-500' : ''} ${disabled ? (appeared ? 'cursor-not-allowed' : 'cursor-not-allowed opacity-40') : ''}`}>
+                        <span className="block font-normal leading-none" style={{ fontSize: `min(3rem, ${player.number.length > 1 ? 48 : 65}cqw)` }}>#{player.number}</span>
+                        <span className="mt-1 block truncate font-normal leading-tight" style={{ fontSize: `min(1.75rem, ${90 / Math.max(2, Array.from(player.name).length)}cqw)` }} title={player.name}>{player.name}</span>
                       </button>
                     })}
                   </div>
