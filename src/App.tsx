@@ -87,6 +87,28 @@ function App() {
       return next
     })
   }
+  const [rosterIds, setRosterIds] = useState<Record<string, string[]>>(() => {
+    try {
+      const data: unknown = JSON.parse(localStorage.getItem('team-link-roster-ids') ?? '{}')
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+      return Object.fromEntries(Object.entries(data).filter(([, ids]) => Array.isArray(ids)).map(([id, ids]) => [id, ids.filter((value: unknown) => typeof value === 'string')]))
+    } catch { return {} }
+  })
+  function toggleRosterPlayer(teamId: string, playerId: string) {
+    const ids = rosterIds[teamId] ?? []
+    const next = { ...rosterIds, [teamId]: ids.includes(playerId) ? ids.filter(id => id !== playerId) : [...ids, playerId] }
+    try {
+      localStorage.setItem('team-link-roster-ids', JSON.stringify(next))
+      setRosterIds(next)
+    } catch { setMessage('ロスターを保存できませんでした。') }
+  }
+  function eligiblePlayers(team: Team) {
+    return favoriteTeamIds.includes(team.id) ? team.players.filter(player => (rosterIds[team.id] ?? []).includes(player.id)) : team.players
+  }
+  function eligibleLineup(teamId: string, ids: string[]) {
+    const team = teams.find(item => item.id === teamId)
+    return team ? ids.filter(id => eligiblePlayers(team).some(player => player.id === id)) : []
+  }
   const [games, setGames] = useState<Game[]>([])
   const [statsGameIndex, setStatsGameIndex] = useState(-1)
   const [statsFullscreen, setStatsFullscreen] = useState(false)
@@ -383,8 +405,8 @@ function App() {
     setSelectedGameId(game.id)
     setLineupSetupQuarter(game.currentQuarter || 1)
     const storedLineups = (game as Game & { quarterLineups?: Record<number, { home: string[]; away: string[] }> }).quarterLineups
-    setHomeLineup(storedLineups?.[game.currentQuarter]?.home ?? game.homeLineup ?? [])
-    setAwayLineup(storedLineups?.[game.currentQuarter]?.away ?? game.awayLineup ?? [])
+    setHomeLineup(eligibleLineup(game.homeTeamId, storedLineups?.[game.currentQuarter]?.home ?? game.homeLineup ?? []))
+    setAwayLineup(eligibleLineup(game.awayTeamId, storedLineups?.[game.currentQuarter]?.away ?? game.awayLineup ?? []))
     // 終了済みの試合は先発設定を経由せず、結果画面を開く
     setPage(game.status === 'completed' ? 'game-record' : 'game-detail')
     setMessage('')
@@ -444,7 +466,7 @@ function App() {
       setMessage('試合が見つかりません。試合一覧に戻ってください。')
       return
     }
-    if (homeLineup.length !== 5 || awayLineup.length !== 5) {
+    if (homeLineup.length !== 5 || awayLineup.length !== 5 || eligibleLineup(game.homeTeamId, homeLineup).length !== 5 || eligibleLineup(game.awayTeamId, awayLineup).length !== 5) {
       setMessage('ホーム・アウェイそれぞれ5人ずつ選択してください。')
       return
     }
@@ -629,7 +651,7 @@ function App() {
 
   function openSubstitution(teamId: string, currentLineup: string[]) {
     setSubstitutionTeamId(teamId)
-    setSubstitutionLineup([...currentLineup])
+    setSubstitutionLineup(eligibleLineup(teamId, currentLineup))
     setMessage('')
   }
 
@@ -646,7 +668,7 @@ function App() {
     const team = teams.find(item => item.id === substitutionTeamId)
     if (!game || !team || game.status === 'completed') return
     if (substitutionLineup.length !== 5 || new Set(substitutionLineup).size !== 5 ||
-        substitutionLineup.some(id => !team.players.some(player => player.id === id))) {
+        substitutionLineup.some(id => !eligiblePlayers(team).some(player => player.id === id))) {
       setMessage('出場する選手を5人選択してください。')
       return
     }
@@ -1671,9 +1693,11 @@ function App() {
                       {expandedTeamId === team.id && (
                         <div className="border-t border-slate-200 p-4 sm:p-5">
                           <h4 className="mb-3 font-bold">選手名の編集</h4>
+                          {favoriteTeamIdSet.has(team.id) && <p className="mb-3 text-sm text-slate-600">☆を押してロスター登録・解除（登録済み {eligiblePlayers(team).length}人）</p>}
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             {team.players.map((player) => (
-                              <label key={player.id} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
+                              <div key={player.id} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
+                                {favoriteTeamIdSet.has(team.id) && <button type="button" aria-pressed={(rosterIds[team.id] ?? []).includes(player.id)} aria-label={`背番号${player.number}のロスター登録・解除`} onClick={() => toggleRosterPlayer(team.id, player.id)} className={`shrink-0 rounded-lg p-1 text-2xl leading-none ${(rosterIds[team.id] ?? []).includes(player.id) ? 'text-amber-500' : 'text-slate-400'}`}>{(rosterIds[team.id] ?? []).includes(player.id) ? '★' : '☆'}</button>}
                                 <span className="w-12 shrink-0 text-center font-bold">#{player.number}</span>
                                 <input
                                   key={`${player.id}-${player.name}`}
@@ -1690,7 +1714,7 @@ function App() {
                                   }}
                                   className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2"
                                 />
-                              </label>
+                              </div>
                             ))}
                           </div>
                         </div>
@@ -1933,7 +1957,8 @@ function App() {
                       </div>
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-slate-500">カードを押すと選択・解除できます。各チーム最大5人です。</p><button type="button" disabled={lineup.length === 0 || saving} onClick={() => { side === 'home' ? setHomeLineup([]) : setAwayLineup([]); setMessage('') }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-40">全てクリア</button></div>
                       <div className="grid grid-cols-10 gap-1">
-                        {sortPlayersForSelection(team.players).map((player) => {
+                        {eligiblePlayers(team).length < 5 && <p className="col-span-full text-sm text-red-700">チーム管理でロスターを5人以上登録してください。</p>}
+                        {sortPlayersForSelection(eligiblePlayers(team)).map((player) => {
                           const checked = lineup.includes(player.id)
                           const disabled = !checked && lineup.length >= 5
                           return (
@@ -1992,7 +2017,8 @@ function App() {
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                   <div className="grid grid-cols-10 gap-1">
-                    {sortPlayersForSelection(team.players).map(player => {
+                    {eligiblePlayers(team).length < 5 && <p className="col-span-full text-sm text-red-700">チーム管理でロスターを5人以上登録してください。</p>}
+                    {sortPlayersForSelection(eligiblePlayers(team)).map(player => {
                       const checked = substitutionLineup.includes(player.id)
                       const disabled = !checked && substitutionLineup.length >= 5
                       return <button key={player.id} type="button" disabled={disabled || saving} onClick={() => toggleSubstitutionPlayer(player.id)} aria-pressed={checked}
